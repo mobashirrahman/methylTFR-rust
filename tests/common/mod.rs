@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use methyltfr::io::portable::{read_gc_windows, read_gcfreq, read_msites, read_ranges};
-use methyltfr::model::{Annotation, ChromTable, MotifAnnotation, Site, Strand};
+use methyltfr::model::{Annotation, ChromTable, MotifAnnotation, Site, Strand, Tfbs};
 
 pub const TOL_ABS: f64 = 1e-10;
 pub const TOL_REL: f64 = 1e-10;
@@ -202,7 +202,7 @@ pub fn load_batf(dir: &Path) -> (Annotation, Vec<Site>) {
         gc_windows: windows,
         motifs: vec![MotifAnnotation {
             name: "BATF".to_string(),
-            tfbs: Arc::new(tfbs),
+            tfbs: Tfbs::Resident(Arc::new(tfbs)),
             gcfreq: Arc::new(gcfreq),
         }],
         enhancer: None,

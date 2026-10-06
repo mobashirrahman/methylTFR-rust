@@ -19,7 +19,9 @@ use std::sync::Arc;
 
 use crate::error::{Error, Result};
 use crate::io::{count_fields, parse_f64, parse_i64, read_lines};
-use crate::model::{ChromTable, GcFreq, GcWindow, MotifAnnotation, Range, Site, parse_strand};
+use crate::model::{
+    ChromTable, GcFreq, GcWindow, MotifAnnotation, Range, Site, Tfbs, parse_strand,
+};
 
 /// One row of the `motifs.tsv` manifest. Paths are resolved against the
 /// manifest's own directory when relative, so an annotation directory is
@@ -264,7 +266,41 @@ fn expect_header(path: &Path, line: usize, header: &str, want: &[&str]) -> Resul
     Ok(())
 }
 
+/// Whether a TFBS file has no data rows, without building its intervals.
+///
+/// The run streams its binding sites rather than holding them all, so it cannot
+/// tell an empty motif from a populated one until it reads the file. Motif
+/// validation has to happen *before* the samples are read, the way
+/// `valid_core_motifs` does upstream: otherwise a run over 147 samples would
+/// read all 147 before reporting that the annotation was unusable.
+///
+/// This answers that question without paying for the whole annotation twice.
+/// It stops at the first data row, so a populated file costs one line however
+/// large it is, and an empty one costs the empty file. Reading is skipped
+/// entirely for a motif whose intervals are already in memory.
+pub fn tfbs_file_is_empty(path: &Path) -> Result<bool> {
+    let mut lines = read_lines(path)?;
+    let (_, header) = lines
+        .next_line()?
+        .ok_or_else(|| Error::file(path, "file is empty"))?;
+    expect_header(path, 1, header, &["chr", "start", "end", "strand"])?;
+    Ok(match lines.next_line()? {
+        Some((_, line)) => line.is_empty(),
+        None => true,
+    })
+}
+
 /// Read a whole annotation directory: `gc_windows.tsv[.gz]` plus `motifs.tsv`.
+///
+/// The GC windows and every GC frequency matrix are read here, because both are
+/// needed for every motif and both are small next to the binding sites: the
+/// hg38 window set is 102,942,317 rows of five fields against 263,425,993
+/// binding sites, and all 632 matrices together are under 15 MB. The binding
+/// sites are *not* read. They are the large part by an order of magnitude, and
+/// holding all of them at once is what makes a genome-scale annotation cost
+/// gigabytes before any methylation data is touched. They are left as
+/// [`Tfbs::OnDisk`] and read a batch at a time by the run, which also means the
+/// annotation is read once per run rather than once per sample.
 ///
 /// Manifest row order is motif order, and it is preserved here because
 /// `AGENT_PLAN.md` section 2.8 makes it the order of the output.
@@ -278,21 +314,21 @@ pub fn read_annotation(
     let windows = resolve_existing(dir, "gc_windows.tsv")?;
     let gc_windows = read_gc_windows(&windows, chroms)?;
 
-    // Two manifest rows may name the same TFBS file (the CLI integration test
-    // leans on that), so read each file once and share it.
-    let mut cache: HashMap<PathBuf, (Arc<Vec<Range>>, Arc<GcFreq>)> = HashMap::new();
+    let mut cache: HashMap<PathBuf, Arc<crate::model::GcFreq>> = HashMap::new();
     let mut motifs = Vec::new();
     for row in read_motifs(&manifest)? {
-        if !cache.contains_key(&row.tfbs_path) {
-            let tfbs = Arc::new(read_ranges(&row.tfbs_path, chroms)?);
-            let gcfreq = Arc::new(read_gcfreq(&row.gcfreq_path)?);
-            cache.insert(row.tfbs_path.clone(), (tfbs, gcfreq));
-        }
-        let (tfbs, gcfreq) = &cache[&row.tfbs_path];
+        let gcfreq = match cache.get(&row.gcfreq_path) {
+            Some(g) => Arc::clone(g),
+            None => {
+                let g = Arc::new(read_gcfreq(&row.gcfreq_path)?);
+                cache.insert(row.gcfreq_path.clone(), Arc::clone(&g));
+                g
+            }
+        };
         motifs.push(MotifAnnotation {
             name: row.motif,
-            tfbs: Arc::clone(tfbs),
-            gcfreq: Arc::clone(gcfreq),
+            tfbs: Tfbs::OnDisk(row.tfbs_path),
+            gcfreq,
         });
     }
     let enhancer = match enhancer {

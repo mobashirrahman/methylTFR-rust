@@ -29,7 +29,9 @@ use crate::gc::{GcBins, bin_means_swept, reduce_windows_by_enhancer};
 use crate::intervals::StartIndex;
 use crate::io::methylome::read_methylome;
 use crate::io::portable::{read_annotation, read_msites};
-use crate::model::{Annotation, ChromTable, Methylome, MotifAnnotation, Site, SortedMethylome};
+use crate::model::{
+    Annotation, ChromTable, GcFreq, Methylome, MotifAnnotation, Range, Site, SortedMethylome, Tfbs,
+};
 
 /// How one sample file should be read.
 #[derive(Clone, Debug)]
@@ -127,14 +129,27 @@ pub fn load_annotation(dir: &Path, options: &Options) -> Result<(Annotation, Chr
     Ok((annotation, chroms))
 }
 
-/// Drop motifs with no binding sites or no matrix, as `valid_core_motifs` does.
+/// Drop motifs with no binding sites, as `valid_core_motifs` does.
 ///
 /// A manifest row always carries a matrix on our side, so only the empty-TFBS
 /// case can fire here, and an annotation with nothing left is fatal.
+///
+/// Motifs still on disk are checked by reading only as far as their first data
+/// row, so this stays a validation step rather than becoming a second pass over
+/// the annotation. Upstream validates before reading any sample and so must we:
+/// the alternative is reading 147 samples before reporting that the annotation
+/// had no usable motif in it.
 pub fn valid_motifs(annotation: &Annotation) -> Result<Vec<usize>> {
-    let valid: Vec<usize> = (0..annotation.motifs.len())
-        .filter(|&i| !annotation.motifs[i].tfbs.is_empty())
-        .collect();
+    let mut valid = Vec::with_capacity(annotation.motifs.len());
+    for (i, motif) in annotation.motifs.iter().enumerate() {
+        let empty = match &motif.tfbs {
+            Tfbs::Resident(r) => r.is_empty(),
+            Tfbs::OnDisk(p) => crate::io::portable::tfbs_file_is_empty(p)?,
+        };
+        if !empty {
+            valid.push(i);
+        }
+    }
     if valid.len() < annotation.motifs.len() {
         log(format!(
             "Discarding {} motifs due to empty TFBS or missing matrix.",
@@ -174,9 +189,10 @@ pub fn run_case(
     let sorted = SortedMethylome::new(&methylome.sites);
     let bins = gc_bins(&methylome, annotation, options)?;
     let motif = &annotation.motifs[0];
-    let width = motif_width_of(&motif.tfbs)?;
+    let tfbs = resolve_tfbs(motif, chroms)?;
+    let width = motif_width_of(&tfbs)?;
     let observed = compute_observed_swept(
-        &motif.tfbs,
+        &tfbs,
         width,
         annotation.enhancer.as_deref(),
         &sorted,
@@ -195,78 +211,300 @@ pub fn run_case(
     })
 }
 
-/// Run every sample against the annotation, sequentially.
+/// Run every sample against the annotation.
 ///
 /// Rows come out ordered by sample (argument order) then motif (manifest order).
+///
+/// The loop is motif-outer, sample-inner, and binding sites are read one bounded
+/// batch at a time rather than all up front. Three things fall out of that shape:
+///
+/// * **Peak memory does not scale with the annotation.** The 632-motif hg38 set
+///   is 263,425,993 intervals, 8.4 GB at 32 bytes each. Only the current batch
+///   is resident, so that 8.4 GB is never allocated. What is left is the GC
+///   windows and the methylation sites, which the arithmetic genuinely needs.
+/// * **The GC windows are released once the bin means exist.** Nothing after
+///   [`gc_bins`] reads them, so they are dropped before the motif loop, which is
+///   the single largest thing this run can stop holding.
+/// * **The annotation is read once, not once per sample.** Motif-outer is what
+///   makes that true. The obvious alternative, streaming inside the old
+///   sample-outer loop, would re-read every binding site for every sample, and
+///   the paper's own use case is 147 samples.
+///
+/// The cost is that every sample's methylation sites are resident at once. That
+/// is 40.4M sites, 1.6 GB, for the whole-genome case; a run over many samples
+/// trades annotation memory for sample memory, which is the right way round
+/// because sample count is the caller's choice and annotation size is not.
 pub fn run(samples: &[Sample], annotation_dir: &Path, options: &Options) -> Result<Vec<Row>> {
-    let (annotation, mut chroms) = load_annotation(annotation_dir, options)?;
-    let motifs = valid_motifs(&annotation)?;
-    let mut rows = Vec::with_capacity(samples.len() * motifs.len());
+    let (mut annotation, mut chroms) = load_annotation(annotation_dir, options)?;
 
+    // Phase 0: validate the motif list before reading a single sample, the way
+    // `valid_core_motifs` does upstream. With streaming this costs one line per
+    // motif file rather than a full pass; see `tfbs_file_is_empty`.
+    let kept = valid_motifs(&annotation)?;
+    let n_motifs = annotation.motifs.len();
+
+    // Phase 1: every sample is read and reduced to its GC bin means. The bin
+    // means are five numbers per sample; the sites behind them have to stay.
+    let mut prepared: Vec<Prepared> = Vec::with_capacity(samples.len());
     for sample in samples {
-        log(format!("Processing {}", sample.id()));
+        let id = sample.id();
+        log(format!("Processing {id}"));
         let methylome = load_sample(sample, options, &mut chroms)?;
         let bins = match gc_bins(&methylome, &annotation, options) {
-            Ok(b) => b,
+            Ok(b) => Some(b),
             Err(e) if options.keep_going => {
-                log(format!("keep-going: {}: {e}", sample.id()));
-                for &i in &motifs {
-                    rows.push(Row {
-                        sample: sample.id(),
-                        motif: annotation.motifs[i].name.clone(),
-                        deviation: None,
-                        expected_deviation: None,
-                    });
-                }
-                continue;
+                log(format!("keep-going: {id}: {e}"));
+                None
             }
             Err(e) => return Err(e),
         };
+        log(format!("Finished processing {id}"));
+        prepared.push(Prepared {
+            id,
+            methylome,
+            bins,
+        });
+    }
 
-        // Over motifs, never inside one (M7 T73). Two properties make this safe:
-        //
-        // * `compute_cell` reads only `methylome`, `annotation` and `bins`, and
-        //   writes to nothing shared, so the cells are independent.
-        // * `par_iter().map(..).collect()` preserves the input order, so the rows
-        //   come out in manifest order regardless of thread count. Each motif's
-        //   internal f64 reductions are untouched, because nothing inside a cell
-        //   is parallel -- so the numbers are identical for 1 thread and for 16,
-        //   not merely close.
-        //
-        // The error case is the awkward one: the sequential build aborts the whole
-        // run on the first failure, so the error is collected here and raised
-        // after the fact rather than inside the parallel closure, which cannot
-        // return a `Result` without paying for one per motif.
-        let sample_id = sample.id();
-        let outcomes: Vec<Result<Row>> = motifs
-            .par_iter()
-            .map(|&i| {
-                let motif = &annotation.motifs[i];
-                compute_cell(&methylome, &annotation, motif, &bins, options).map(|mut row| {
-                    row.sample = sample_id.clone();
-                    row
-                })
-            })
-            .collect();
-        for (i, outcome) in outcomes.into_iter().enumerate() {
-            let motif = &annotation.motifs[motifs[i]];
-            match outcome {
-                Ok(row) => rows.push(row),
-                Err(e) if options.keep_going => {
-                    log(format!("keep-going: {} {}: {e}", sample_id, motif.name));
-                    rows.push(Row {
-                        sample: sample_id.clone(),
-                        motif: motif.name.clone(),
-                        deviation: None,
-                        expected_deviation: None,
-                    });
+    // Phase 2: release the GC windows. From here on nothing reads them.
+    let windows_released = annotation.gc_windows.len();
+    annotation.gc_windows = Vec::new();
+    log(format!(
+        "released {} GC windows after computing bin means",
+        windows_released
+    ));
+
+    // Results are placed by (sample, motif) and flattened at the end, so the
+    // batches can be computed in whatever order the pool likes and still come
+    // out in manifest order.
+    let mut grid: Vec<Option<Row>> = vec![None; prepared.len() * n_motifs];
+
+    // Phase 3: the motifs themselves, streamed in batches and computed in
+    // parallel.
+    run_motif_phase(
+        &kept,
+        &prepared,
+        &annotation,
+        options,
+        &mut grid,
+        &mut chroms,
+    )?;
+
+    let mut rows = Vec::with_capacity(prepared.len() * kept.len());
+    for (s, p) in prepared.iter().enumerate() {
+        for &m in &kept {
+            match grid[s * n_motifs + m].take() {
+                Some(mut row) => {
+                    row.sample = p.id.clone();
+                    rows.push(row);
                 }
-                Err(e) => return Err(e),
+                // Unreachable: every kept motif ran a batch for every sample,
+                // and either produced a row or returned an error. Kept as a
+                // guard rather than an `unwrap` so a future change to batching
+                // fails loudly instead of silently dropping a row.
+                None => {
+                    return Err(Error::run(format!(
+                        "internal: no result for {} {}",
+                        p.id, annotation.motifs[m].name
+                    )));
+                }
             }
         }
-        log(format!("Finished processing {}", sample_id));
     }
     Ok(rows)
+}
+
+/// Stream the motifs in batches, computing each batch against every sample.
+///
+/// Reading a TFBS file has to intern its chromosome names into the run's one
+/// chromosome table, and that table is not shareable, so the reading cannot
+/// happen inside the parallel loop. Left there it would also be *serial*: on the
+/// whole-genome case, decompressing and parsing 263,425,993 binding-site
+/// intervals is about 50 s, and with one batch in hand at a time the other 15
+/// threads would sit idle for all of it. Measured, that cost 23% of the wall
+/// time.
+///
+/// So reading happens on its own thread and runs one batch ahead of the pool.
+/// The channel holds a single batch, which is all the lookahead needed: the
+/// loader blocks only when the consumer is a full batch behind, so the two
+/// overlap almost completely without buffering more than one batch of
+/// intervals.
+fn run_motif_phase(
+    kept: &[usize],
+    prepared: &[Prepared],
+    annotation: &Annotation,
+    options: &Options,
+    grid: &mut [Option<Row>],
+    chroms: &mut ChromTable,
+) -> Result<()> {
+    let n_motifs = annotation.motifs.len();
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Vec<(usize, Arc<Vec<Range>>)>>>(1);
+
+    std::thread::scope(|scope| -> Result<()> {
+        // `move` is load-bearing: `Sender::send` takes `&self`, so a closure
+        // that only borrows the sender leaves it alive in this frame after the
+        // loader thread has finished. The channel then never disconnects and
+        // `rx.iter()` below waits for a batch that will never come. Owning the
+        // sender in the loader drops it when the thread returns.
+        let loader = scope.spawn(move || -> Result<()> {
+            let mut batch: Vec<(usize, Arc<Vec<Range>>)> = Vec::new();
+            let mut batch_sites = 0usize;
+            for &i in kept {
+                let ranges = match resolve_tfbs(&annotation.motifs[i], chroms) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        // Report through the channel so the consumer stops
+                        // waiting, rather than dropping the sender and leaving
+                        // it to guess.
+                        let _ = tx.send(Err(e));
+                        return Ok(());
+                    }
+                };
+                batch_sites += ranges.len();
+                batch.push((i, ranges));
+                if batch_sites >= TFBS_BATCH_SITES {
+                    // A send error means the consumer has stopped, which happens
+                    // when a batch failed to compute; the run is already ending.
+                    if tx.send(Ok(std::mem::take(&mut batch))).is_err() {
+                        return Ok(());
+                    }
+                    batch_sites = 0;
+                }
+            }
+            if !batch.is_empty() {
+                let _ = tx.send(Ok(batch));
+            }
+            Ok(())
+        });
+
+        // Compute each batch as it arrives. `rx` is dropped before the scope
+        // joins the loader, so a loader still blocked on a full channel fails
+        // its send and returns instead of deadlocking the join.
+        let mut compute_result = Ok(());
+        for batch in rx.iter() {
+            let batch = match batch {
+                Ok(b) => b,
+                Err(e) => {
+                    compute_result = Err(e);
+                    break;
+                }
+            };
+            if let Err(e) = run_batch(&batch, prepared, annotation, options, grid, n_motifs) {
+                compute_result = Err(e);
+                break;
+            }
+        }
+        drop(rx);
+        let loaded = loader
+            .join()
+            .map_err(|_| Error::run("the motif loader thread panicked"))?;
+        compute_result?;
+        loaded
+    })
+}
+
+/// Binding sites per batch, in intervals.
+///
+/// 16M intervals is 512 MB at 32 bytes each, which is small against the GC
+/// windows and methylation sites the run already holds, and large enough that a
+/// batch holds many motifs -- the whole hg38 set is 263M intervals over 632
+/// motifs, so this is roughly 33 batches of ~19 motifs and the pool stays busy.
+/// One motif above the budget still becomes a batch of its own; the largest in
+/// the hg38 set is 5.2M intervals, well under.
+const TFBS_BATCH_SITES: usize = 16_000_000;
+
+/// One sample, reduced to what every motif needs from it.
+struct Prepared {
+    id: String,
+    methylome: Methylome,
+    /// `None` when the GC stage failed under `--keep-going`, in which case every
+    /// motif for this sample is `NA`.
+    bins: Option<GcBins>,
+}
+
+/// Compute one batch of motifs against every prepared sample.
+///
+/// Parallel over the (sample, motif) pairs. The pairs are independent:
+/// [`compute_cell`] reads the annotation and the bin means and writes nothing
+/// shared, and nothing inside a cell is parallel, so each motif's internal f64
+/// reductions are untouched and the numbers are identical for 1 thread and for
+/// 16, not merely close. Collecting a `Vec` from `par_iter().map(..)` keeps the
+/// input order, and results are placed by index regardless.
+fn run_batch(
+    batch: &[(usize, Arc<Vec<Range>>)],
+    prepared: &[Prepared],
+    annotation: &Annotation,
+    options: &Options,
+    grid: &mut [Option<Row>],
+    n_motifs: usize,
+) -> Result<()> {
+    // (sample, position within this batch); the motif index and its ranges come
+    // straight out of `batch`, so the lookup is O(1).
+    let tasks: Vec<(usize, usize)> = prepared
+        .iter()
+        .enumerate()
+        .flat_map(|(s, _)| (0..batch.len()).map(move |b| (s, b)))
+        .collect();
+    let outcomes: Vec<Result<Row>> = tasks
+        .par_iter()
+        .map(|&(s, b)| {
+            let p = &prepared[s];
+            let (m, ranges) = &batch[b];
+            let motif = &annotation.motifs[*m];
+            match &p.bins {
+                // The GC stage already failed for this sample; every motif is NA.
+                None => Ok(Row {
+                    sample: String::new(),
+                    motif: motif.name.clone(),
+                    deviation: None,
+                    expected_deviation: None,
+                }),
+                Some(bins) => compute_cell(
+                    &p.methylome,
+                    annotation.enhancer.as_deref(),
+                    &motif.name,
+                    ranges,
+                    &motif.gcfreq,
+                    bins,
+                    options,
+                ),
+            }
+        })
+        .collect();
+    for ((s, b), outcome) in tasks.into_iter().zip(outcomes) {
+        let p = &prepared[s];
+        let (m, _) = &batch[b];
+        let motif = &annotation.motifs[*m];
+        let cell = match outcome {
+            Ok(row) => row,
+            Err(e) if options.keep_going => {
+                log(format!("keep-going: {} {}: {e}", p.id, motif.name));
+                Row {
+                    sample: String::new(),
+                    motif: motif.name.clone(),
+                    deviation: None,
+                    expected_deviation: None,
+                }
+            }
+            Err(e) => return Err(e),
+        };
+        let mut cell = cell;
+        cell.sample = p.id.clone();
+        grid[s * n_motifs + *m] = Some(cell);
+    }
+    Ok(())
+}
+
+/// The binding sites for one motif, read if they are not already resident.
+///
+/// Deliberately does not store the result back into the motif: the run visits
+/// each motif once, so caching here would only mean the last batch's worth
+/// stayed resident for the rest of the run.
+pub fn resolve_tfbs(motif: &MotifAnnotation, chroms: &mut ChromTable) -> Result<Arc<Vec<Range>>> {
+    match &motif.tfbs {
+        Tfbs::Resident(r) => Ok(Arc::clone(r)),
+        Tfbs::OnDisk(path) => Ok(Arc::new(crate::io::portable::read_ranges(path, chroms)?)),
+    }
 }
 
 /// Read one sample, interning its chromosome names into the run's table.
@@ -310,12 +548,20 @@ pub fn run_in_memory(
             .collect(),
     };
     let bins = gc_bins(&methylome, annotation, options)?;
+    // This entry point takes an annotation that is already in memory, so
+    // `resolve_tfbs` never reaches the table. It is given a local one anyway so
+    // that a lazy annotation passed here by mistake still works instead of
+    // interning into an id space nothing else shares.
+    let mut local_chroms = ChromTable::new();
     let mut rows = Vec::with_capacity(motifs.len());
     for &i in &motifs {
+        let tfbs = resolve_tfbs(&annotation.motifs[i], &mut local_chroms)?;
         match compute_cell(
             &methylome,
-            annotation,
-            &annotation.motifs[i],
+            annotation.enhancer.as_deref(),
+            &annotation.motifs[i].name,
+            &tfbs,
+            &annotation.motifs[i].gcfreq,
             &bins,
             options,
         ) {
@@ -366,25 +612,27 @@ pub fn gc_bins(
 /// upstream's `exp_dev`.
 fn compute_cell(
     methylome: &Methylome,
-    annotation: &Annotation,
-    motif: &MotifAnnotation,
+    enhancer: Option<&[Range]>,
+    motif_name: &str,
+    tfbs: &[Range],
+    gcfreq: &GcFreq,
     bins: &GcBins,
     options: &Options,
 ) -> Result<Row> {
-    let width = motif_width_of(&motif.tfbs)?;
+    let width = motif_width_of(tfbs)?;
     let observed = compute_observed(
-        &motif.tfbs,
+        tfbs,
         width,
-        annotation.enhancer.as_deref(),
+        enhancer,
         &methylome.sites,
         options.ignore_strand,
-        &motif.name,
+        motif_name,
     )?;
-    let expected = compute_expectations(&motif.gcfreq, bins)?;
+    let expected = compute_expectations(gcfreq, bins)?;
     let d = deviations(&observed, &expected);
     Ok(Row {
         sample: String::new(),
-        motif: motif.name.clone(),
+        motif: motif_name.to_string(),
         deviation: d.deviation(),
         expected_deviation: d.expected,
     })
@@ -402,7 +650,7 @@ pub fn annotation_with(
             .into_iter()
             .map(|(name, tfbs, gcfreq)| MotifAnnotation {
                 name,
-                tfbs: Arc::new(tfbs),
+                tfbs: Tfbs::Resident(Arc::new(tfbs)),
                 gcfreq: Arc::new(gcfreq),
             })
             .collect(),
@@ -419,7 +667,7 @@ mod tests {
     fn motif(name: &str, n: usize) -> MotifAnnotation {
         MotifAnnotation {
             name: name.to_string(),
-            tfbs: Arc::new(
+            tfbs: Tfbs::Resident(Arc::new(
                 (0..n)
                     .map(|i| Range {
                         chr: 0,
@@ -428,7 +676,7 @@ mod tests {
                         strand: Strand::Star,
                     })
                     .collect(),
-            ),
+            )),
             gcfreq: Arc::new(GcFreq::new(1, 2, vec![0.5, 0.5]).unwrap()),
         }
     }

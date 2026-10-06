@@ -201,15 +201,55 @@ impl Methylome {
     }
 }
 
+/// A motif's binding sites: either already in memory, or still on disk.
+///
+/// The real hg38 annotation is 263,425,993 intervals across 632 motifs. Held
+/// all at once that is 8.4 GB at 32 bytes an interval, which is two thirds of
+/// the peak RSS of a whole-genome run and is the reason a large annotation gets
+/// harder to run rather than merely slower. [`Tfbs::OnDisk`] keeps only the
+/// path, and the run reads one bounded batch of motifs at a time.
+#[derive(Clone, Debug)]
+pub enum Tfbs {
+    /// Loaded. Shared, not cloned, when two manifest rows point at the same
+    /// TFBS file: a 268,717-row BATF binding-site list is not something to copy
+    /// per motif.
+    Resident(Arc<Vec<Range>>),
+    /// Read from here on demand. Not yet in memory.
+    OnDisk(std::path::PathBuf),
+}
+
+impl Tfbs {
+    /// The binding sites, or `None` if they still need reading.
+    pub fn ranges(&self) -> Option<&[Range]> {
+        match self {
+            Tfbs::Resident(r) => Some(r.as_slice()),
+            Tfbs::OnDisk(_) => None,
+        }
+    }
+
+    pub fn is_on_disk(&self) -> bool {
+        matches!(self, Tfbs::OnDisk(_))
+    }
+}
+
 /// One motif's annotation: its binding sites in file order (original widths,
 /// never resized) and its GC frequency matrix.
 #[derive(Clone, Debug)]
 pub struct MotifAnnotation {
     pub name: String,
-    /// Shared, not cloned, when two manifest rows point at the same TFBS file:
-    /// a 268 717-row BATF binding-site list is not something to copy per motif.
-    pub tfbs: Arc<Vec<Range>>,
+    pub tfbs: Tfbs,
     pub gcfreq: Arc<GcFreq>,
+}
+
+impl MotifAnnotation {
+    /// The binding sites if they are resident, `None` if they need reading.
+    ///
+    /// Reading needs the run's chromosome table, because the ids in the
+    /// intervals only mean anything relative to it, so that is the caller's
+    /// job: see `pipeline::resolve_tfbs`.
+    pub fn ranges(&self) -> Option<&[Range]> {
+        self.tfbs.ranges()
+    }
 }
 
 /// Everything a run needs besides the samples themselves.

@@ -6,8 +6,8 @@ transcription factor binding sites.
 
 It reads the same six methylation call formats, does the same arithmetic, and
 agrees with the R package to about 13 decimal places. On a real whole-genome
-methylome it is 10.7× faster than R and uses less memory; on a 2M-site benchmark
-it is about 9× faster on one thread.
+methylome it is 9.5× faster than R and uses 2.4× less memory; on a 2M-site
+benchmark it is about 9× faster on one thread.
 
 > Status: the core calculation is ported and verified against methylTFR 0.99.9.
 > It has been tested on the package's bundled example, on synthetic data, and on
@@ -140,15 +140,28 @@ than it did on the small randomized cases. The magnitude is the same 1e-13.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/realbench-dark.svg">
-  <img src="docs/img/realbench-light.svg" alt="Wall time: 2310 s in R against 217 s in Rust on 16 threads, 11 times faster. Peak memory: 15.3 GiB in R against 12.3 GiB in Rust." width="680">
+  <img src="docs/img/realbench-light.svg" alt="Wall time: 2310 s in R against 243 s in Rust on 16 threads, 9.5 times faster. Peak memory: 15.3 GiB in R against 6.4 GiB in Rust." width="680">
 </picture>
 
-The memory gap is much narrower here than on the 2M-site benchmark, and for a
-good reason: both programs now hold the annotation. Rust keeps every motif's
-binding sites resident, and at 32 bytes per interval those 263.4M sites are
-8.4 GB of the 13.3 GB the run accounts for, alongside 3.3 GB of GC windows and
-1.6 GB of methylation sites. The synthetic benchmark's 5× gap is the one to
-expect on a workload with a smaller annotation.
+Neither number is close to what this port used to do on the same input. Holding
+all 632 motifs' binding sites at once was 263,425,993 intervals, 8.4 GB of the
+run's peak, and that is what forced a 12.3 GiB peak. Binding sites are now a path
+until the motif is wanted, read one bounded batch at a time, and the GC windows
+are released as soon as the bin means exist — nothing after that reads them. Peak
+RSS is now 6.4 GiB, and it no longer grows with the size of the annotation, which
+is the part that matters for anyone with a genome larger than hg38.
+
+That cost 12% of wall time, from 216.8 s to 243.0 s: reading a binding-site file
+has to intern its chromosome names into the run's single chromosome table, so it
+cannot happen inside the parallel loop, and left serial it cost 23%. It now runs
+on its own thread one batch ahead of the pool, which gives most of that back.
+Output is byte-identical across all 632 motifs before and after, so the trade is
+memory and a little time for no change in numbers.
+
+The cost of the other direction is that every sample's methylation sites are
+resident at once — 1.6 GB here. A run over many samples trades annotation memory
+for sample memory, which is the right way round, because sample count is the
+caller's choice and annotation size is not.
 
 **The result**, which is the point of running on real data at all: 632
 transcription factor activity scores from an actual T cell.
@@ -226,7 +239,7 @@ the machine's physical core count. Not yet measured: R on the 28M-site
 dataset, and R with multiple workers.
 
 [Real data](#real-data) repeats the comparison on a published whole-genome
-methylome, where R takes 38.5 minutes and Rust takes 3.6 minutes for the same
+methylome, where R takes 38.5 minutes and Rust takes 4.1 minutes for the same
 632 motifs.
 
 ## How it was built

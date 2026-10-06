@@ -273,7 +273,7 @@ fn a_motif_with_no_hits_exits_non_zero() {
     write_annotation(&ann_dir, &["BATF"]);
     let mut tfbs = String::from("chr\tstart\tend\tstrand\n");
     let (ann, _) = common::load_batf(&common::batf(""));
-    for r in ann.motifs[0].tfbs.iter().take(50) {
+    for r in ann.motifs[0].ranges().unwrap().iter().take(50) {
         tfbs.push_str(&format!(
             "{}\t{}\t{}\t{}\n",
             "chr1",
@@ -313,7 +313,7 @@ fn keep_going_writes_na_instead_of_failing() {
     write_annotation(&ann_dir, &["BATF"]);
     let (far_src, _) = common::load_batf(&common::batf(""));
     let mut tfbs = String::from("chr\tstart\tend\tstrand\n");
-    for r in far_src.motifs[0].tfbs.iter().take(50) {
+    for r in far_src.motifs[0].ranges().unwrap().iter().take(50) {
         tfbs.push_str(&format!(
             "{}\t{}\t{}\t{}\n",
             "chr1",

@@ -498,8 +498,18 @@ sort the methylome once per sample; struct-of-arrays per chromosome; replace
 per-site binary searches by a two-pointer sweep; fixed `[sum; 5], [n; 5]`
 accumulators with no per-hit allocation. **T73** `rayon` over motifs with a fixed
 reduction order so output stays byte-identical to the sequential build; measure
-1/2/4/8/16 threads. Every optimisation must leave `golden_batf` and
-`differential_vs_r` passing unchanged. No speed-up is reported without the
+1/2/4/8/16 threads. **T74** stop holding the whole annotation: keep TFBS as a
+path until the motif is needed, so peak RSS stops scaling with annotation size.
+Binding sites are read one batch at a time, the batch loop goes *outside* the
+sample loop so the annotation is still read once per run, and the GC windows are
+released as soon as the bin means exist. Reading a TFBS file interns chromosome
+names into the run's single table and so cannot happen inside the `rayon` loop;
+it runs on its own thread one batch ahead instead, because serialised loading
+cost 23% of wall time. Motif validation must still happen before any sample is
+read, as `valid_core_motifs` does upstream, so an empty-TFBS check reads only as
+far as each file's first data row. Every optimisation must leave `golden_batf` and
+`differential_vs_r` passing unchanged, and the whole-genome output byte-identical
+to the build before it. No speed-up is reported without the
 measurement and the command that produced it.
 
 ## 6. Order and parallelism

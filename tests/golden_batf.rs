@@ -23,9 +23,10 @@ fn run_fixture(dir: &std::path::Path, label: &str) -> (f64, f64) {
     let bins = bin_means_indexed(&sites, &annotation.gc_windows, annotation.ignore_strand)
         .unwrap_or_else(|e| panic!("{label}: GC bins: {e}"));
     let motif = &annotation.motifs[0];
-    let width = motif_width_of(&motif.tfbs).unwrap_or_else(|e| panic!("{label}: motif width: {e}"));
+    let width = motif_width_of(motif.ranges().unwrap())
+        .unwrap_or_else(|e| panic!("{label}: motif width: {e}"));
     let observed = compute_observed(
-        &motif.tfbs,
+        motif.ranges().unwrap(),
         width,
         None,
         &sites,

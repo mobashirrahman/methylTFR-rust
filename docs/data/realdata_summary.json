@@ -4,7 +4,7 @@
   "deviation_min": -0.1406304238831405,
   "identical_motifs": 3,
   "max_abs_diff": 1.4277468096679513e-13,
-  "memory_ratio": 1.2376927587589377,
+  "memory_ratio": 2.3693289339608907,
   "motifs": 632,
   "r": {
     "peak_rss_mib": 15640.69921875,
@@ -19,8 +19,8 @@
     "tfbs_total": 263425993
   },
   "rust": {
-    "peak_rss_mib": 12636.98046875,
-    "wall_s": 216.84
+    "peak_rss_mib": 6601.3203125,
+    "wall_s": 243.02
   },
-  "speedup_wall": 10.651033019738056
+  "speedup_wall": 9.503621101143938
 }

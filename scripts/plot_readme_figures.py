@@ -304,7 +304,7 @@ def realbench(t):
         text(x0 + 148, 16.5, "methylTFR-rs (Rust)", t["muted"]),
     ]
     rows, y = panel(rows_time, 52, "Wall time", lambda v: f"{v:.0f} s",
-                    lambda k: f"{k:.0f}x faster")
+                    lambda k: f"{k:.1f}x faster")
     body += rows
     rows, y = panel(rows_mem, y + 22, "Peak memory", lambda v: f"{v / 1024:.1f} GiB",
                     lambda k: f"{k:.1f}x less")
@@ -314,7 +314,7 @@ def realbench(t):
     body += cap
     label = (
         f"On real whole-genome data, wall time {s['r']['wall_s'] / 60:.0f} min in R against "
-        f"{s['rust']['wall_s']:.0f} s in Rust, a factor of {s['speedup_wall']:.0f}. Peak memory "
+        f"{s['rust']['wall_s']:.0f} s in Rust, a factor of {s['speedup_wall']:.1f}. Peak memory "
         f"{s['r']['peak_rss_mib'] / 1024:.1f} GiB against {s['rust']['peak_rss_mib'] / 1024:.1f} GiB."
     )
     return svg(height, label, body)

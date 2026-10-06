@@ -31,6 +31,6 @@ pub mod rmath;
 pub use error::{Error, Result};
 pub use gc::GcBins;
 pub use model::{
-    Annotation, ChromTable, GcFreq, GcWindow, Methylome, MotifAnnotation, Range, Site, Strand,
+    Annotation, ChromTable, GcFreq, GcWindow, Methylome, MotifAnnotation, Range, Site, Strand, Tfbs,
 };
 pub use pipeline::{CaseOutput, InputFormat, Options, Row, Sample, run};

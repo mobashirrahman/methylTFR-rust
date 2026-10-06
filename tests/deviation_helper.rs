@@ -121,9 +121,9 @@ fn a_zero_denominator_is_passed_through_not_caught() {
 fn the_observed_profile_matches_the_oracle_as_a_multiset() {
     let (annotation, sites) = common::load_batf(&batf(""));
     let motif = &annotation.motifs[0];
-    let width = motif_width_of(&motif.tfbs).unwrap();
+    let width = motif_width_of(motif.ranges().unwrap()).unwrap();
     let observed = compute_observed(
-        &motif.tfbs,
+        motif.ranges().unwrap(),
         width,
         None,
         &sites,
@@ -179,9 +179,9 @@ fn the_observed_profile_matches_the_oracle_as_a_multiset() {
 fn observed_deviation_matches_the_oracle() {
     let (annotation, sites) = common::load_batf(&batf(""));
     let motif = &annotation.motifs[0];
-    let width = motif_width_of(&motif.tfbs).unwrap();
+    let width = motif_width_of(motif.ranges().unwrap()).unwrap();
     let observed = compute_observed(
-        &motif.tfbs,
+        motif.ranges().unwrap(),
         width,
         None,
         &sites,
