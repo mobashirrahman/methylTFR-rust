@@ -3,9 +3,11 @@
 
     usage: scripts/plot_readme_figures.py
 
-Benchmark numbers are the medians reported in docs/benchmarks; edit them here
-when a benchmark is re-run. The parity figure reads docs/data/parity_cases.tsv,
-which the differential suite writes:
+Benchmark numbers are the medians in the committed per-run data, not typed in
+here: docs/data/bench_small.tsv for R against Rust and
+docs/data/bench_scaling.tsv for thread scaling. Each row is
+label, threads, run, wall_s, peak_rss_kb. The parity figure reads
+docs/data/parity_cases.tsv, which the differential suite writes:
 
     METHYLTFR_PARITY_REPORT=docs/data/parity_cases.tsv \\
         cargo test --release --test differential_vs_r
@@ -21,11 +23,86 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "img"
 
-# (row label, implementation, value)
-TIME = [("R, 1 thread", "r", 28.5), ("Rust, 1 thread", "rust", 3.25), ("Rust, 8 threads", "rust", 1.37)]
-MEMORY = [("R", "r", 953), ("Rust", "rust", 207)]
-# threads -> wall seconds, 28M sites x 500 motifs
-SCALING = [(1, 498.7), (2, 264.8), (4, 150.9), (8, 92.9), (16, 77.6)]
+
+def read_bench(name):
+    """Rows of a committed benchmark TSV, or a clear error naming the file."""
+    path = ROOT / "docs" / "data" / name
+    if not path.is_file():
+        raise SystemExit(f"benchmark data missing: {path}")
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f, delimiter="\t"))
+
+
+def median(values):
+    ordered = sorted(values)
+    if not ordered:
+        raise SystemExit("benchmark data has no runs to take a median of")
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def bench_median(rows, label, threads, column, name):
+    """Median of one column over the runs for one (label, threads)."""
+    values = [
+        float(r[column])
+        for r in rows
+        if r["label"] == label and int(r["threads"]) == threads
+        and r[column] not in ("", "NA")
+    ]
+    if not values:
+        raise SystemExit(f"{name}: no rows for label {label!r} and threads {threads}")
+    return median(values)
+
+
+def thread_counts(rows, label, name):
+    counts = sorted({int(r["threads"]) for r in rows if r["label"] == label})
+    if not counts:
+        raise SystemExit(f"{name}: no rows for label {label!r}")
+    return counts
+
+
+def threads_label(n):
+    return f"{n} thread" if n == 1 else f"{n} threads"
+
+
+def seconds(x):
+    """Seconds to three significant figures."""
+    return float(f"{x:.3g}")
+
+
+def mib(kb):
+    """Peak RSS in KiB to whole MiB."""
+    return int(round(kb / 1024))
+
+
+SMALL = read_bench("bench_small.tsv")
+SCALING_ROWS = read_bench("bench_scaling.tsv")
+
+R_THREADS = thread_counts(SMALL, "r", "bench_small.tsv")[-1]
+RUST_THREADS = thread_counts(SMALL, "rust", "bench_small.tsv")
+SCALING_THREADS = thread_counts(SCALING_ROWS, "rust", "bench_scaling.tsv")
+
+# (row label, implementation, median wall seconds)
+TIME = [(f"R, {threads_label(R_THREADS)}", "r",
+         seconds(bench_median(SMALL, "r", R_THREADS, "wall_s", "bench_small.tsv")))]
+TIME += [
+    (f"Rust, {threads_label(t)}", "rust",
+     seconds(bench_median(SMALL, "rust", t, "wall_s", "bench_small.tsv")))
+    for t in RUST_THREADS
+]
+# (row label, implementation, median peak RSS in MiB)
+MEMORY = [("R", "r", mib(bench_median(SMALL, "r", R_THREADS, "peak_rss_kb", "bench_small.tsv")))] + [
+    (f"Rust, {threads_label(n)}", "rust",
+     mib(bench_median(SMALL, "rust", n, "peak_rss_kb", "bench_small.tsv")))
+    for n in RUST_THREADS
+]
+# threads -> median wall seconds, 28M sites x 500 motifs
+SCALING = [
+    (t, seconds(bench_median(SCALING_ROWS, "rust", t, "wall_s", "bench_scaling.tsv")))
+    for t in SCALING_THREADS
+]
 TOLERANCE_EXP = -10
 
 THEMES = {
@@ -107,11 +184,11 @@ def benchmark(t):
     body += rows
     height = y + 22
     body.append(
-        text(x0, height - 6, "2M methylation sites, 50 motifs, synthetic data. "
+        text(x0, height - 6, "2M methylation sites, 50 motifs x 250k binding sites, synthetic data. "
              "Median of three runs, AMD Ryzen 7 3700X.", t["muted"], "c")
     )
-    return svg(height, "Wall time 28.5 s in R, 3.25 s in Rust on one thread, 1.37 s on eight. "
-               "Peak memory 953 MiB in R, 207 MiB in Rust.", body)
+    return svg(height, "Wall time: " + ", ".join(f"{l} {v:g} s" for l, _, v in TIME) + ". "
+               "Peak memory: " + ", ".join(f"{l} {v:g} MiB" for l, _, v in MEMORY) + ".", body)
 
 
 # --- Thread scaling -----------------------------------------------------------

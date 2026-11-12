@@ -1,0 +1,22 @@
+key	value	note
+accession	ENCFF279HCL	GM12878; ENCODE file, "methylation state at CpG", bedMethyl, GRCh38
+experiment	ENCSR890UQO	GM12878 WGBS; bio rep 1, tech 1_1; /dme bismark pipeline as ENCFF355UVU. rep1_1 chosen over rep2_1 (ENCFF835NTC): both are the same released /dme bedMethyl pipeline, rep1 matches ENCFF355UVU's biological replicate 1
+url	https://www.encodeproject.org/files/ENCFF279HCL/	downloaded as ENCFF279HCL.bed.gz
+md5	804df81a6e58acf1331a8037902059e8	ENCODE md5sum field; verified with md5sum after download
+bytes	666829246	compressed file size (ENCODE file_size)
+records	58607924	CpG records in the file
+records after filter	50428453	records with coverage >= 5 (column 10), the paper's filter
+accession	ENCFF451WIY	CD14+ monocyte; ENCODE file, "methylation state at CpG", bedMethyl, GRCh38
+experiment	ENCSR017BUL	CD14-positive monocyte WGBS; bio rep 1, tech 1_4; /dme bismark pipeline as ENCFF355UVU
+url	https://www.encodeproject.org/files/ENCFF451WIY/	downloaded as ENCFF451WIY.bed.gz
+md5	0e2cfb1805c21edc1e8a0bcf7d5469eb	ENCODE md5sum field; verified with md5sum after download
+bytes	677061341	compressed file size (ENCODE file_size)
+records	58607924	CpG records in the file
+records after filter	40836753	records with coverage >= 5 (column 10), the paper's filter
+accession	ENCFF774VLD	B cell; ENCODE file, "methylation state at CpG", bedMethyl, GRCh38
+experiment	ENCSR284TCU	B cell WGBS; bio rep 1, tech 1_3; /dme bismark pipeline as ENCFF355UVU
+url	https://www.encodeproject.org/files/ENCFF774VLD/	downloaded as ENCFF774VLD.bed.gz
+md5	7e87dd669f23cf11bd5233b290258fc1	ENCODE md5sum field; verified with md5sum after download
+bytes	673462178	compressed file size (ENCODE file_size)
+records	58607924	CpG records in the file
+records after filter	40249596	records with coverage >= 5 (column 10), the paper's filter

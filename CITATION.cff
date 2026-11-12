@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below, and please also cite the upstream methylTFR paper it ports."
+type: software
+title: methylTFR-rs
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/mobashirrahman/methylTFR-rust"
+authors:
+  - family-names: Rahman
+    given-names: "Md Mobashir"
+references:
+  - type: article
+    title: "methylTFR: Computational quantification of transcription factor activity from DNA methylation"
+    authors:
+      - family-names: Gündüz
+      - family-names: Nitsch
+      - family-names: Murugan
+      - family-names: Mueller
+    journal: bioRxiv
+    doi: "10.64898/2026.09.29.755279"

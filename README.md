@@ -1,13 +1,15 @@
 # methylTFR-rs
 
+[![CI](https://github.com/mobashirrahman/methylTFR-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/mobashirrahman/methylTFR-rust/actions/workflows/ci.yml)
+
 A Rust port of the computational core of [methylTFR](https://github.com/EpigenomeInformatics/methylTFR),
 the R/Bioconductor package that scores DNA methylation footprints at
 transcription factor binding sites.
 
 It reads the same six methylation call formats, does the same arithmetic, and
-agrees with the R package to about 13 decimal places. On a real whole-genome
-methylome it is 9.5× faster than R and uses 2.4× less memory; on a 2M-site
-benchmark it is about 9× faster on one thread.
+agrees with the R package to about 13 decimal places. On real whole-genome
+methylomes it is 9.5–13× faster than R and uses 2.3–2.4× less memory; on a 2M-site
+benchmark it is 6.7× faster on one thread and 12.9× on eight.
 
 > Status: the core calculation is ported and verified against methylTFR 0.99.9.
 > It has been tested on the package's bundled example, on synthetic data, and on
@@ -41,6 +43,22 @@ intervals between −250 and +250 bp, each interval is averaged, and
 `D = middle / mean(first, last)`. A value below 1 means the binding site is less
 methylated than its surroundings. Subtracting the expected `D` removes the part
 of that signal explained by GC content.
+
+## Install
+
+From git:
+
+```sh
+cargo install --git https://github.com/mobashirrahman/methylTFR-rust
+```
+
+Or build from source:
+
+```sh
+cargo build --release
+```
+
+The minimum supported Rust version is 1.85.
 
 ## Usage
 
@@ -143,25 +161,29 @@ than it did on the small randomized cases. The magnitude is the same 1e-13.
   <img src="docs/img/realbench-light.svg" alt="Wall time: 2310 s in R against 243 s in Rust on 16 threads, 9.5 times faster. Peak memory: 15.3 GiB in R against 6.4 GiB in Rust." width="680">
 </picture>
 
-Neither number is close to what this port used to do on the same input. Holding
-all 632 motifs' binding sites at once was 263,425,993 intervals, 8.4 GB of the
-run's peak, and that is what forced a 12.3 GiB peak. Binding sites are now a path
-until the motif is wanted, read one bounded batch at a time, and the GC windows
-are released as soon as the bin means exist — nothing after that reads them. Peak
-RSS is now 6.4 GiB, and it no longer grows with the size of the annotation, which
-is the part that matters for anyone with a genome larger than hg38.
+**Three more samples.** The paper's other three ENCODE methylomes, same procedure
+(coverage ≥ 5, 632 motifs, 16 threads), run on an otherwise idle machine: Rust
+three runs per sample, R one. Accessions, checksums and filtered site counts are in
+[`docs/data/realdata_manifest_extra.tsv`](docs/data/realdata_manifest_extra.tsv).
 
-That cost 12% of wall time, from 216.8 s to 243.0 s: reading a binding-site file
-has to intern its chromosome names into the run's single chromosome table, so it
-cannot happen inside the parallel loop, and left serial it cost 23%. It now runs
-on its own thread one batch ahead of the pool, which gives most of that back.
-Output is byte-identical across all 632 motifs before and after, so the trade is
-memory and a little time for no change in numbers.
+| Sample | Rust wall (mean of 3) | R wall | Speedup | Rust peak | R peak | Max abs diff |
+|---|---|---|---|---|---|---|
+| GM12878 (`ENCFF279HCL`) | 198.6 s | 2619 s | 13.2× | 6.8 GiB | 15.7 GiB | 1.46e-13 |
+| CD14+ monocyte (`ENCFF451WIY`) | 174.7 s | 2233 s | 12.8× | 6.5 GiB | 15.5 GiB | 1.17e-13 |
+| B cell (`ENCFF774VLD`) | 172.2 s | 2202 s | 12.8× | 6.4 GiB | 15.4 GiB | 1.79e-13 |
 
-The cost of the other direction is that every sample's methylation sites are
-resident at once — 1.6 GB here. A run over many samples trades annotation memory
-for sample memory, which is the right way round, because sample count is the
-caller's choice and annotation size is not.
+All 632 motifs agree on every sample. Rust's three runs per sample agree within
+about 1 s. The T-cell run above was timed on a different machine state, so its
+243 s is not directly comparable with these. Raw timings:
+[`realdata_bench_all.tsv`](docs/data/realdata_bench_all.tsv) and
+[`realdata_bench_all_parity.tsv`](docs/data/realdata_bench_all_parity.tsv);
+`scripts/reproduce_benchmarks.sh` regenerates them.
+
+Binding sites are streamed one batch at a time and the GC windows are freed once
+the bin means exist, so peak memory no longer grows with the annotation. That
+halved the peak, from 12.3 to 6.4 GiB, for 12% more wall time (216.8 s to
+243.0 s) and byte-identical output. Each sample's sites stay resident: 1.6 GB
+here.
 
 **The result**, which is the point of running on real data at all: 632
 transcription factor activity scores from an actual T cell.
@@ -217,30 +239,32 @@ python3 scripts/plot_readme_figures.py
 ## Performance
 
 Measured on an AMD Ryzen 7 3700X (8 cores, 16 threads); median of three runs,
-wall time and peak RSS from `/usr/bin/time`. Inputs are synthetic.
+wall time and peak RSS from `/usr/bin/time`. Inputs are synthetic. The method
+behind these numbers is described in [`docs/benchmarks.md`](docs/benchmarks.md),
+and the raw per-run results are under [`docs/data/`](docs/data/).
 
-**Against R** — 2M sites, 50 motifs. R is methylTFR 0.99.9 calling
+**Against R** — 2M sites, 550k GC windows, 50 motifs × 250k binding sites. R is methylTFR 0.99.9 calling
 `computeDeviation` once per motif on a single thread.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/benchmark-dark.svg">
-  <img src="docs/img/benchmark-light.svg" alt="Wall time: 28.5 s in R, 3.25 s in Rust on one thread, 1.37 s on eight threads. Peak memory: 953 MiB in R, 207 MiB in Rust." width="680">
+  <img src="docs/img/benchmark-light.svg" alt="Wall time: 44.1 s in R, 6.60 s in Rust on one thread, 3.41 s on eight threads. Peak memory: 980 MiB in R, 390 MiB in Rust on one thread, 500 MiB on eight." width="680">
 </picture>
 
 **Thread scaling** — 28M sites, 7.7M GC windows, 500 motifs × 250k binding sites.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/scaling-dark.svg">
-  <img src="docs/img/scaling-light.svg" alt="Wall time by threads: 499 s on 1, 265 s on 2, 151 s on 4, 93 s on 8, 78 s on 16." width="680">
+  <img src="docs/img/scaling-light.svg" alt="Wall time by threads: 481 s on 1, 249 s on 2, 136 s on 4, 82 s on 8, 65 s on 16." width="680">
 </picture>
 
-Peak memory is 5.4 GB at every thread count. Scaling flattens past 8 threads,
+Peak memory is 2.5 GiB up to 8 threads and 2.6 GiB on 16. Scaling flattens past 8 threads,
 the machine's physical core count. Not yet measured: R on the 28M-site
 dataset, and R with multiple workers.
 
 [Real data](#real-data) repeats the comparison on a published whole-genome
-methylome, where R takes 38.5 minutes and Rust takes 4.1 minutes for the same
-632 motifs.
+methylome, where R takes 37–44 minutes and Rust takes 2.9–4.1 minutes for the same
+632 motifs across four samples.
 
 ## How it was built
 
@@ -297,4 +321,5 @@ methylTFR paper are cited as: Gündüz, Nitsch, Murugan and Mueller, *methylTFR:
 Computational quantification of transcription factor activity from DNA
 methylation*, bioRxiv [doi:10.64898/2026.09.29.755279](https://doi.org/10.64898/2026.09.29.755279).
 
-methylTFR-rs is released under the [MIT licence](LICENSE).
+methylTFR-rs is released under the [MIT licence](LICENSE). Citation metadata is
+in [`CITATION.cff`](CITATION.cff).

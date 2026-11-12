@@ -25,14 +25,31 @@ THREADS=${METHYTFR_THREADS:-8}
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$OUT_DIR"
+RUNS_TSV="$OUT_DIR/runs.tsv"
+printf 'label\tthreads\trun\twall_s\tpeak_rss_kb\n' >"$RUNS_TSV"
+
+wall_seconds() {
+    awk -F': ' '/Elapsed \(wall clock\) time/ {print $2}' "$1" | awk -F: '{
+        s = $NF
+        for (i = 1; i < NF; i++) s = s + 60 * $i
+        print s
+    }'
+}
+
+peak_rss_kb() {
+    awk -F': ' '/Maximum resident set size/ {print $2}' "$1"
+}
 
 measure() {
-    # measure <label> <csv> <command...>
-    local label=$1 csv=$2
-    shift 2
+    # measure <label> <threads> <csv> <command...>
+    local label=$1 threads=$2 csv=$3
+    shift 3
     local i
     for i in $(seq 1 "$REPEATS"); do
         /usr/bin/time -v -o "$OUT_DIR/$label.$i.time" "$@" >"$csv.$i" 2>"$OUT_DIR/$label.$i.log"
+        printf '%s\t%s\t%s\t%s\t%s\n' "$label" "$threads" "$i" \
+            "$(wall_seconds "$OUT_DIR/$label.$i.time")" \
+            "$(peak_rss_kb "$OUT_DIR/$label.$i.time")" >>"$RUNS_TSV"
     done
 }
 
@@ -65,7 +82,7 @@ echo
 cargo build --release --manifest-path "$REPO/Cargo.toml"
 
 echo "--- Rust"
-RAYON_NUM_THREADS=$THREADS measure rust "$OUT_DIR/rust.csv" \
+RAYON_NUM_THREADS=$THREADS measure rust "$THREADS" "$OUT_DIR/rust.csv" \
     "$REPO/target/release/methyltfr" run \
     --format bismarkcov \
     --annotation "$DATA_DIR/annotation" \
@@ -74,7 +91,7 @@ summarise rust "$OUT_DIR/rust.csv"
 
 echo
 echo "--- R (methylTFR 0.99.9, single-threaded: computeDeviation per motif)"
-measure r "$OUT_DIR/r.csv" \
+measure r 1 "$OUT_DIR/r.csv" \
     "$R_BIN" "$REPO/scripts/bench_r.R" "$DATA_DIR" "$OUT_DIR/r.csv"
 summarise r "$OUT_DIR/r.csv"
 
