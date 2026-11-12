@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Rust `rmath` module.
 - The model, portable IO, interval index and numeric primitives, with their
   test suite.
-- The six methylome parsers (`epp`, `bissnp`, `allc`, `bismark`, `bismarkcov`,
+- The six methylome parsers (`epp`, `bissnp`, `allc`, `bismarkcytosine`, `bismarkcov`,
   `encode`) and the `methyltfr` CLI.
 - A differential suite of randomized cases scored by methylTFR 0.99.9.
 - Sweep-based interval overlap, motif-level parallelism, and the benchmark
