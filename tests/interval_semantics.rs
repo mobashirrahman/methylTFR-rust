@@ -88,6 +88,28 @@ fn width_two_site_straddling_two_windows_is_two_hits() {
 }
 
 #[test]
+fn resize_center_ignores_strand() {
+    // Tier A oracle, R 4.3.3 / GenomicRanges:
+    //   resize(GRanges("chr1", IRanges(10, width = 11 or 12),
+    //          strand = c("+", "-", "*")), 141, fix = "center")
+    // gives start -55, end 85 on all three strands for both widths.
+    for width in [11, 12] {
+        let tfbs: Vec<Range> = [Strand::Plus, Strand::Minus, Strand::Star]
+            .into_iter()
+            .map(|s| r(0, 10, 10 + width - 1, s))
+            .collect();
+        for got in resize_center(&tfbs, 141) {
+            assert_eq!(
+                (got.start, got.end),
+                (-55, 85),
+                "width {width}, {:?}",
+                got.strand
+            );
+        }
+    }
+}
+
+#[test]
 fn new_start_may_be_zero_or_negative() {
     // A 20 bp TFBS resized to the BATF width 541 about its centre starts far
     // enough left to go negative, and that must be kept rather than clamped.

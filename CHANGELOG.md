@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Streaming of binding sites in bounded batches, so peak memory no longer grows
   with the annotation.
 
+### Fixed
+
+- The crate's `include` list now anchors every pattern at the crate root, so
+  `cargo package` no longer picks up the upstream checkout's `README.md`,
+  `LICENSE` and `CITATION.cff` from `reference/`.
+
 ### Scope
 
 Ported: methylome parsing, GC-bin means, expected profiles, TFBS matching,

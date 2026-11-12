@@ -119,7 +119,8 @@ Further rules:
 - `encode`: error if any c11 is `< 0` or `> 100`. Header rule for Rust: the first
   line is a header iff c2 or c3 of that line does not parse as an integer. This
   approximates `fread(header = "auto")` and is recorded as a divergence.
-- Strand must be `+`, `-` or `*`. Anything else (including `.`) is an error **[confirm-A]**.
+- Strand must be `+`, `-` or `*`. Anything else (including `.`) is an error **[verified]**:
+  `GRanges(strand = ".")` fails with `strand values must be in '+' '-' '*'`.
 - A non-numeric value in a numeric column is an error with file name and line number.
 - Fewer than "min cols" columns: error.
 - Parse numbers with `str::parse::<f64>` / `::<i64>`. `fread`'s float parser can
@@ -143,7 +144,9 @@ Inputs: sites, GC windows (`chr, start, end, strand, gc_bin` with `gc_bin` an in
 Given the motif's TFBS list (`chr, start, end, strand`) in file order:
 
 1. `W = (end[0] - start[0] + 1) + 130`, using the **first** TFBS before any filtering.
-2. Resize every TFBS to width `W` about its centre. Strand does not affect this **[confirm-A]**:
+2. Resize every TFBS to width `W` about its centre. Strand does not affect this **[verified]**
+   (`resize(fix = "center")` on `+`, `-`, `*` with odd and even widths; pinned by
+   `tests/interval_semantics.rs::resize_center_ignores_strand`):
    `new_start = start + floor_div2((end - start + 1) - W)`, `new_end = new_start + W - 1`.
    `new_start` may be ≤ 0. Keep it.
 3. If enhancer regions are given: keep resized TFBS that overlap (type "any",

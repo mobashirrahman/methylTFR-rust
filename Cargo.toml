@@ -10,16 +10,19 @@ readme = "README.md"
 keywords = ["bioinformatics", "methylation", "epigenetics", "transcription-factor", "genomics"]
 categories = ["science", "command-line-utilities"]
 include = [
-    "src/**",
-    "benches/**",
-    "examples/**",
-    "Cargo.toml",
-    "Cargo.lock",
-    "README.md",
-    "LICENSE",
-    "NOTICE",
-    "CHANGELOG.md",
-    "CITATION.cff",
+    # Leading `/` anchors each pattern at the crate root. Without it, gitignore
+    # rules match a bare file name at any depth, which pulls the upstream
+    # checkout's README.md, LICENSE and CITATION.cff out of `reference/`.
+    "/src/**",
+    "/benches/**",
+    "/examples/**",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/README.md",
+    "/LICENSE",
+    "/NOTICE",
+    "/CHANGELOG.md",
+    "/CITATION.cff",
 ]
 
 [[bin]]
