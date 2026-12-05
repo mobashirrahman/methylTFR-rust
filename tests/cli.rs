@@ -17,14 +17,9 @@ use std::process::Command;
 
 use assert_cmd::prelude::*;
 
-/// `cargo test` puts the binary next to the test executable's directory.
+/// Cargo builds the binary for integration tests and passes its path.
 fn binary() -> PathBuf {
-    let mut p = std::env::current_exe().expect("test executable path");
-    p.pop();
-    if p.ends_with("deps") {
-        p.pop();
-    }
-    p.join("methyltfr")
+    PathBuf::from(env!("CARGO_BIN_EXE_methyltfr"))
 }
 
 fn cmd() -> Command {

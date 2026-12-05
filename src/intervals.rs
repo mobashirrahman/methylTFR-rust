@@ -684,8 +684,8 @@ impl<'a, T: Interval> Sweep<'a, T> {
         if self.lo > self.hi {
             self.lo = self.hi;
         }
-        for k in self.lo..self.hi {
-            f(self.slice[k] as usize);
+        for &i in &self.slice[self.lo..self.hi] {
+            f(i as usize);
         }
     }
 }
