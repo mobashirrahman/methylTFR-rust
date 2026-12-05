@@ -21,6 +21,7 @@ pub mod cli;
 pub mod deviation;
 pub mod error;
 pub mod expected;
+pub mod footprint;
 pub mod gc;
 pub mod intervals;
 pub mod io;

@@ -709,3 +709,75 @@ mod tests {
         );
     }
 }
+
+/// One sample's footprint for one motif, as `methyltfr footprint` writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FootprintResult {
+    pub sample: String,
+    pub motif: String,
+    pub footprint: crate::footprint::Footprint,
+}
+
+/// Footprints for the named motifs in every sample.
+///
+/// Upstream's footprint functions hard-code `ignore.strand = TRUE` in all three
+/// places a strand could matter (the enhancer reduction of the GC windows, the
+/// bin means and the TFBS hits), so the run is strand-agnostic whatever
+/// `options.ignore_strand` says. `motifs` must name at least one motif; output
+/// follows manifest order, not argument order, as `run --motif` does.
+pub fn run_footprints(
+    samples: &[Sample],
+    annotation_dir: &Path,
+    options: &Options,
+    motifs: &[String],
+) -> Result<Vec<FootprintResult>> {
+    if motifs.is_empty() {
+        return Err(Error::run("footprint needs at least one --motif"));
+    }
+    let options = Options {
+        ignore_strand: true,
+        ..options.clone()
+    };
+    let (annotation, mut chroms) = load_annotation(annotation_dir, &options)?;
+    for m in motifs {
+        if !annotation.motifs.iter().any(|a| &a.name == m) {
+            return Err(Error::run(format!("motif '{m}' is not in the annotation")));
+        }
+    }
+    let mut wanted = Vec::new();
+    for a in &annotation.motifs {
+        if motifs.contains(&a.name) {
+            let tfbs = resolve_tfbs(a, &mut chroms)?;
+            if tfbs.is_empty() {
+                return Err(Error::run(format!(
+                    "motif '{}' has no binding sites",
+                    a.name
+                )));
+            }
+            wanted.push((a, tfbs));
+        }
+    }
+
+    let mut out = Vec::new();
+    for sample in samples {
+        let id = sample.id();
+        log(format!("Footprints for {id}"));
+        let methylome = load_sample(sample, &options, &mut chroms)?;
+        let bins = gc_bins(&methylome, &annotation, &options)?;
+        for (a, tfbs) in &wanted {
+            let fp = crate::footprint::footprint(
+                tfbs,
+                &a.gcfreq,
+                &bins,
+                annotation.enhancer.as_deref(),
+                &methylome.sites,
+            )?;
+            out.push(FootprintResult {
+                sample: id.clone(),
+                motif: a.name.clone(),
+                footprint: fp,
+            });
+        }
+    }
+    Ok(out)
+}

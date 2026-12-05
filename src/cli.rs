@@ -41,6 +41,125 @@ pub struct Cli {
 pub enum Command {
     /// Compute deviations for every sample against one annotation directory.
     Run(RunArgs),
+    /// Write observed and expected footprint profiles for the named motifs.
+    Footprint(FootprintArgs),
+}
+
+/// Arguments of `methyltfr footprint`.
+///
+/// Upstream's footprint functions always ignore strand, so unlike `run` there
+/// is no `--strand-aware`.
+#[derive(Parser, Debug)]
+pub struct FootprintArgs {
+    /// Methylation file format: epp, bissnp, allc, bismarkcytosine,
+    /// bismarkcov or encode.
+    #[arg(long, value_name = "type")]
+    pub format: String,
+
+    /// Directory holding `gc_windows.tsv[.gz]` and `motifs.tsv`.
+    #[arg(long, value_name = "dir")]
+    pub annotation: PathBuf,
+
+    /// Motifs to profile. Required, may be repeated; unknown names are an error.
+    #[arg(long = "motif", value_name = "NAME", required = true)]
+    pub motifs: Vec<String>,
+
+    /// Restrict the footprint to binding sites and GC windows in these regions.
+    #[arg(long, value_name = "FILE")]
+    pub enhancer: Option<PathBuf>,
+
+    /// Minimum coverage per site (`cov_threshold`, default 1).
+    #[arg(long, default_value_t = 1.0, value_name = "N")]
+    pub cov_threshold: f64,
+
+    /// Write the CSV here instead of stdout.
+    #[arg(short, long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+
+    /// Sample files, in the order their rows should appear.
+    #[arg(value_name = "SAMPLE", required = true)]
+    pub samples: Vec<PathBuf>,
+}
+
+/// The footprint CSV header. Expected rows have no `n` or `avg_cov`.
+pub const FOOTPRINT_HEADER: &str = "sample,motif,type,x,n,avg_methyl,avg_cov";
+
+impl FootprintArgs {
+    fn as_run_args(&self) -> RunArgs {
+        RunArgs {
+            format: self.format.clone(),
+            annotation: self.annotation.clone(),
+            motifs: self.motifs.clone(),
+            enhancer: self.enhancer.clone(),
+            strand_aware: false,
+            cov_threshold: self.cov_threshold,
+            keep_going: false,
+            output: None,
+            samples: self.samples.clone(),
+        }
+    }
+}
+
+/// Render footprints: per sample and motif, the observed rows in ascending `x`
+/// then the expected rows on the profile grid.
+pub fn footprints_to_csv(results: &[crate::pipeline::FootprintResult]) -> String {
+    let mut out = String::new();
+    out.push_str(FOOTPRINT_HEADER);
+    out.push('\n');
+    for r in results {
+        for p in &r.footprint.observed {
+            out.push_str(&format!(
+                "{},{},observed,{},{},{},{}\n",
+                r.sample,
+                r.motif,
+                p.x,
+                p.n,
+                fmt_value(Some(p.avg_methyl)),
+                fmt_value(Some(p.avg_cov))
+            ));
+        }
+        let e = &r.footprint.expected;
+        for (x, v) in e.x.iter().zip(e.value.iter()) {
+            out.push_str(&format!(
+                "{},{},expected,{},NA,{},NA\n",
+                r.sample,
+                r.motif,
+                *x as i64,
+                fmt_value(Some(*v))
+            ));
+        }
+    }
+    out
+}
+
+/// Run `methyltfr footprint` and return the CSV.
+pub fn footprint_cli(args: &FootprintArgs) -> Result<String> {
+    let run_args = args.as_run_args();
+    let options = run_args.options()?;
+    let results = crate::pipeline::run_footprints(
+        &run_args.samples(),
+        &args.annotation,
+        &options,
+        &args.motifs,
+    )?;
+    Ok(footprints_to_csv(&results))
+}
+
+fn write_output(csv: &str, output: Option<&Path>) -> Result<()> {
+    match output {
+        Some(path) => {
+            let mut f = std::fs::File::create(path).map_err(|e| Error::io(path, e))?;
+            f.write_all(csv.as_bytes())
+                .map_err(|e| Error::io(path, e))?;
+        }
+        None => {
+            let mut out = std::io::stdout().lock();
+            out.write_all(csv.as_bytes())
+                .map_err(|e| Error::io("<stdout>", e))?;
+            out.flush().map_err(|e| Error::io("<stdout>", e))?;
+        }
+    }
+    Ok(())
 }
 
 /// Arguments of `methyltfr run`.
@@ -201,23 +320,8 @@ fn select_motifs(rows: Vec<Row>, wanted: &[String], _annotation: &Path) -> Resul
 /// Entry point used by `main`: run and write the CSV.
 pub fn main_with(cli: Cli) -> Result<()> {
     match cli.command {
-        Command::Run(args) => {
-            let csv = run_cli(&args)?;
-            match &args.output {
-                Some(path) => {
-                    let mut f = std::fs::File::create(path).map_err(|e| Error::io(path, e))?;
-                    f.write_all(csv.as_bytes())
-                        .map_err(|e| Error::io(path, e))?;
-                }
-                None => {
-                    let mut out = std::io::stdout().lock();
-                    out.write_all(csv.as_bytes())
-                        .map_err(|e| Error::io("<stdout>", e))?;
-                    out.flush().map_err(|e| Error::io("<stdout>", e))?;
-                }
-            }
-            Ok(())
-        }
+        Command::Run(args) => write_output(&run_cli(&args)?, args.output.as_deref()),
+        Command::Footprint(args) => write_output(&footprint_cli(&args)?, args.output.as_deref()),
     }
 }
 
