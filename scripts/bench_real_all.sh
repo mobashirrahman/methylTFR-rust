@@ -41,7 +41,7 @@ ONLY_RUST=${BENCH_REAL_ONLY_RUST:-0}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 RUST_BIN="$REPO/target/release/methyltfr"
 # Same Tier A interpreter as scripts/run_benchmarks.sh.
-R_BIN=${METHYTFR_R:-/scratch/mdra00001/micromamba/envs/methyltfr-ref/bin/Rscript}
+R_BIN=${METHYTFR_R:-Rscript}
 R_SCRIPT="$REPO/scripts/bench_real_r.R"
 
 ALL_ACCESSIONS=(ENCFF279HCL ENCFF451WIY ENCFF774VLD)

@@ -16,8 +16,9 @@ DATA_DIR=${1:?usage: run_benchmarks.sh <data_dir> <out_dir> [repeats]}
 OUT_DIR=${2:?usage: run_benchmarks.sh <data_dir> <out_dir> [repeats]}
 REPEATS=${3:-3}
 
-# The Tier A R interpreter (docs/reference-version.md). Override to use another one.
-R_BIN=${METHYTFR_R:-/scratch/mdra00001/micromamba/envs/methyltfr-ref/bin/Rscript}
+# The Tier A R interpreter (docs/reference-version.md): set METHYTFR_R to its
+# Rscript, e.g. $MAMBA_ROOT_PREFIX/envs/methyltfr-ref/bin/Rscript.
+R_BIN=${METHYTFR_R:-Rscript}
 # Threads for both sides. R's baseline is single-threaded here because
 # computeDeviation is called one motif at a time; the parallel R path is
 # methylTFR::methyltfr_core, measured separately in docs/benchmarks.md.

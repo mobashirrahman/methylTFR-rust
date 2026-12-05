@@ -67,7 +67,7 @@ struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            out: PathBuf::from("/scratch/mdra00001/tmp/opencode/synth"),
+            out: PathBuf::from("synth"),
             // T70's numbers.
             sites: 28_000_000,
             windows: 7_700_000,

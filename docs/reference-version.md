@@ -85,7 +85,7 @@ has no `sudo`, and its system R is missing the development headers
 (`libcurl4-openssl-dev`, `libxml2-dev`, `libhdf5-dev`) that a from-source
 Bioconductor build needs.
 
-- micromamba 2.9.0, `MAMBA_ROOT_PREFIX=/scratch/mdra00001/micromamba`
+- micromamba 2.9.0, `MAMBA_ROOT_PREFIX` on a scratch volume
 - environment `methyltfr-ref`, channel `conda-forge` only
 - outside the repository, so nothing in `.gitignore` has to cover it
 
@@ -94,7 +94,7 @@ Recreate it:
 ```sh
 curl -sSL https://micro.mamba.pm/api/micromamba/linux-64/latest \
   | tar -xj bin/micromamba
-export MAMBA_ROOT_PREFIX=/scratch/mdra00001/micromamba
+export MAMBA_ROOT_PREFIX=$HOME/micromamba
 micromamba create -y -n methyltfr-ref -c conda-forge --strict-channel-priority \
   r-base=4.3 \
   bioconductor-genomicranges bioconductor-iranges bioconductor-s4vectors \
@@ -140,7 +140,7 @@ Platform: x86_64-conda-linux-gnu (64-bit)
 Running under: Ubuntu 24.04.5 LTS
 
 Matrix products: default
-BLAS/LAPACK: /scratch/mdra00001/micromamba/envs/methyltfr-ref/lib/libopenblasp-r0.3.34.so;  LAPACK version 3.12.0
+BLAS/LAPACK: $MAMBA_ROOT_PREFIX/envs/methyltfr-ref/lib/libopenblasp-r0.3.34.so;  LAPACK version 3.12.0
 
 locale:
  [1] LC_CTYPE=C.UTF-8       LC_NUMERIC=C           LC_TIME=C.UTF-8
