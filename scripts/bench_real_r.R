@@ -44,7 +44,10 @@ sample_path <- args[[2]]
 out_csv <- args[[3]]
 motif_arg <- if (length(args) >= 4L) args[[4]] else "all"
 
-COV <- 5  # the paper's methods: "CpGs with coverage of at least 5"
+# The paper's ENCODE methods: "CpGs with coverage of at least 5". The BLUEPRINT
+# run uses cov_threshold = 1 (src/blueprint/02_run_mTFR_blueprint.R), so the
+# threshold can be overridden with METHYLTFR_COV.
+COV <- as.numeric(Sys.getenv("METHYLTFR_COV", "5"))
 
 fmt_num <- function(x) {
     out <- character(length(x))
@@ -57,12 +60,28 @@ fmt_num <- function(x) {
 }
 
 # --- annotation ------------------------------------------------------------
-gcfreqs <- readRDS(file.path(rds_dir, "jaspar2020_motif_gcfreq.rds"))
+# METHYLTFR_GCFREQ selects another GC table in rds_dir (the distal run uses
+# jaspar2020_distal_motif_gcfreq.rds), METHYLTFR_ENHANCER a "chr start end
+# strand" TSV of regions. With an enhancer the GC windows are reduced once,
+# before the bin means, and every motif's TFBS are filtered, exactly as
+# methyltfr_core() does.
+gcfreqs <- readRDS(file.path(
+    rds_dir, Sys.getenv("METHYLTFR_GCFREQ", "jaspar2020_motif_gcfreq.rds")
+))
 phase("read gcfreqs")
 tfbs_all <- readRDS(file.path(rds_dir, "jaspar2020_tf_bindsites.rds"))
 phase("read tf_bindsites")
 gc_dist <- readRDS(file.path(rds_dir, "genomewide_GC_hg38.rds"))
 phase("read genomewide GC")
+enhancer <- NULL
+enhancer_path <- Sys.getenv("METHYLTFR_ENHANCER", "")
+if (nzchar(enhancer_path)) {
+    e <- read.delim(enhancer_path, stringsAsFactors = FALSE)
+    enhancer <- GRanges(e$chr, IRanges(e$start, e$end), strand = e$strand)
+    gc_dist <- subsetByOverlaps(gc_dist, enhancer, ignore.strand = TRUE)
+    message("enhancer: ", length(enhancer), " regions, ",
+            length(gc_dist), " GC windows retained")
+}
 message("gc windows: ", length(gc_dist))
 message("tfbs total: ", sum(lengths(tfbs_all)))
 
@@ -104,7 +123,7 @@ for (i in seq_along(wanted)) {
         # the full-annotation case while bounding peak memory to one motif.
         tf_bindsites = setNames(list(tfbs), motif),
         gcfreqs = setNames(list(gcfreqs[[motif]]), motif),
-        enhancer = NULL,
+        enhancer = enhancer,
         ignoreStrand = TRUE,
         binMsites = bin_meth
     )

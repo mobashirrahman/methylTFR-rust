@@ -7,7 +7,8 @@ A Rust port of the computational core of [methylTFR](https://github.com/Epigenom
 factor binding sites.
 
 **In short:** same inputs, same numbers (within 2e-13 of R), **9.5–13× faster**
-and **2.4× less memory** on real whole-genome methylomes.
+and **2.4× less memory** on real whole-genome methylomes. Rerun on 147 public
+BLUEPRINT methylomes, it reproduces the paper's Figure 2 analysis.
 
 ## Results at a glance
 
@@ -18,8 +19,10 @@ and **2.4× less memory** on real whole-genome methylomes.
 | Six methylome parsers | bit-identical to `read_methylome()` |
 | R `round` / `seq` / `cut` | bit-identical |
 | 4 real ENCODE methylomes × 632 motifs | all agree, worst 1.79e-13 |
+| Footprint profiles vs methylTFR 0.99.9 | 179/179 within 4.1e-15; 23/23 R errors reproduced |
 | 1 → 16 threads | byte-identical output |
 | Published values (paper, Fig. 2E) | SPI1 −0.093 vs −0.09; CEBPB −0.025 vs 0.01 ("unchanged") |
+| Paper's BLUEPRINT figures, 147 samples | deviations r = 0.998 vs published R; same cell-type structure |
 
 Tolerance in every test is 1e-10. R sums in extended precision and uses BLAS,
 so the last digit or two can differ. Known divergences:
@@ -67,6 +70,34 @@ Accessions and SHA-256 sums: [`docs/data/realdata_manifest.tsv`](docs/data/reald
 timings: [`docs/data/`](docs/data/). Reproduce with
 `scripts/reproduce_benchmarks.sh`.
 
+## Reproducing the paper
+
+The BLUEPRINT analysis of the methylTFR preprint (Figure 2, Supplementary
+Figures 1–2) was rerun from the 147 public healthy WGBS methylomes. Rust
+computed the deviations and footprints. The authors' own figure scripts drew
+the plots, run unchanged except for paths. The left-hand panels below use the
+authors' published R matrices and the right-hand panels use the Rust output.
+
+| Check | Result |
+|---|---|
+| Same input, R vs Rust (4 samples × 2 motif sets × 632 motifs) | max diff 6.7e-16; footprints 1.9e-15 |
+| Rust on public data vs published R matrices | Pearson 0.998 genome-wide, 0.997 distal |
+| PCA sample coordinates (Fig. 2B) | Procrustes 0.997 |
+| Top-50 differential motifs (Fig. 2D) | 49/50 genome-wide, 44/50 distal |
+| Cell-type random forest (Fig. 2C) | 0.885 vs 0.869 (distal), 0.877 vs 0.839 |
+| Motif variability ranking (Supp. Fig. 2A) | Spearman 0.987, top 8 identical |
+
+![PCA of distal deviations: the published R matrix and methylTFR-rs separate myeloid, lymphoid and plasma cells the same way](docs/img/paper/pca-distal.png)
+
+![Top 50 differential motifs, drawn in the same row and sample order for both runs](docs/img/paper/heatmap-genome.png)
+
+The paper's distal region set was not published. It was rebuilt from the
+supplementary tables and checked against the per-motif site counts implied by
+the published GC tables. The residual differences come from preprocessing:
+the authors used RnBeads on their cluster, and this run used the public
+bigWigs. On identical inputs, R and Rust agree to 1e-15. Details, the
+differences and the full pipeline: [`docs/paper-figures.md`](docs/paper-figures.md).
+
 ## Synthetic benchmarks
 
 AMD Ryzen 7 3700X (8 cores/16 threads), median of 3 runs, `/usr/bin/time`.
@@ -103,6 +134,9 @@ sample,motif,deviation,expected_deviation
 sample_1.cov,BATF,1.7474268004931508,0.9798459267795762
 ```
 
+- **Footprints:** `methyltfr footprint --motif SPI1 ...` writes the observed
+  and GC-expected methylation profile around the binding sites, per position,
+  as in `plotExpectedFootprint()`.
 - **Formats:** `epp`, `bissnp`, `allc`, `bismarkcytosine`, `bismarkcov`, `encode`.
 - **Flags:** `--motif`, `--enhancer`, `--strand-aware`, `--cov-threshold`,
   `--keep-going`, `-o`. Set the thread count with `RAYON_NUM_THREADS`
@@ -122,7 +156,7 @@ where `D_expected` comes from the motif's GC frequencies and the sample's
 per-GC-bin mean methylation.
 
 **Scope.** Ported: parsing, GC-bin means, expected profiles, TFBS matching,
-deviation, enhancer restriction, strand-aware mode, CLI. Not ported: plotting,
+deviation, footprint profiles, enhancer restriction, strand-aware mode, CLI. Not ported: plotting,
 the `methylTFRdeviations` object and z-scores, differential testing, variability
 ranking, RnBeads input, AnnotationHub.
 

@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hg38 JASPAR2020 annotation.
 - Streaming of binding sites in bounded batches, so peak memory no longer grows
   with the annotation.
+- `methyltfr footprint`: per-position observed and GC-expected methylation
+  profiles around binding sites (upstream `computeFootprint` and
+  `computeExpectedFootprint`). Checked against R on 179 cases, worst 4.1e-15.
+- A reproduction of the paper's BLUEPRINT analysis (Figure 2, Supplementary
+  Figures 1–2) on 147 public methylomes, with the authors' figure scripts
+  driven by both implementations (`scripts/reproduce_blueprint.sh`,
+  `scripts/paper/`, `docs/paper-figures.md`).
 
 ### Fixed
 
@@ -38,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Scope
 
 Ported: methylome parsing, GC-bin means, expected profiles, TFBS matching,
-deviation, enhancer restriction, strand-aware mode, CLI.
+deviation, footprint profiles, enhancer restriction, strand-aware mode, CLI.
 
 Not ported: plotting, the `methylTFRdeviations` object and its z-scores,
 differential testing, variability ranking, RnBeads input, AnnotationHub. The
